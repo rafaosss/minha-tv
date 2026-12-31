@@ -8,7 +8,7 @@ const paises = new Intl.DisplayNames(['pt-BR'], { type: 'region' })
 const ler = (k, padrao) => { try { return JSON.parse(localStorage.getItem(k)) ?? padrao } catch { return padrao } }
 const gravar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch {} }
 
-let canais = [], favoritos = new Set(ler('favoritos', [])), limite = PAGINA, hls = null, atual = null, espera = null
+let canais = [], favoritos = new Set(ler('favoritos', [])), limite = PAGINA, falhas = new Set(ler('falhas', [])), hls = null, atual = null, espera = null
 
 function nomePais(codigo) {
   if (!codigo) return 'Sem país'
@@ -49,6 +49,7 @@ function filtrados() {
     (pais === '*' || c.pais === pais) &&
     (!cat || c.categorias.includes(cat)) &&
     (!soFav || favoritos.has(c.url)) &&
+    ($('comFalha').checked || !falhas.has(c.url)) &&
     (comHttp || !seguro || c.url.startsWith('https:')))
 }
 
@@ -102,8 +103,16 @@ function desenhar() {
   if (!atual) $('status').textContent = `${achados.length} de ${canais.length} canais`
 }
 
-function falhou(nome) {
+function marcarFalha(url, falha) {
+  if (falhas.has(url) === falha) return
+  falha ? falhas.add(url) : falhas.delete(url)
+  gravar('falhas', [...falhas])
+  desenhar()
+}
+
+function falhou({ nome, url }) {
   clearTimeout(espera)
+  marcarFalha(url, true)
   $('status').textContent = `${nome}: não abriu (fora do ar, bloqueado na sua região ou pelo navegador)`
 }
 
@@ -115,9 +124,9 @@ function tocar(c) {
   video.removeAttribute('src')
   video.load()
   $('status').textContent = `Abrindo ${c.nome}…`
-  espera = setTimeout(() => falhou(c.nome), 20000)
-  video.onplaying = () => { clearTimeout(espera); $('status').textContent = c.nome }
-  video.onerror = () => falhou(c.nome)
+  espera = setTimeout(() => falhou(c), 20000)
+  video.onplaying = () => { clearTimeout(espera); $('status').textContent = c.nome; marcarFalha(c.url, false) }
+  video.onerror = () => falhou(c)
   const ehHls = /\.m3u8?($|\?)/i.test(c.url)
   if (window.Hls && Hls.isSupported() && ehHls) {
     let tentativas = 0
@@ -125,7 +134,7 @@ function tocar(c) {
     hls.on(Hls.Events.ERROR, (_, e) => {
       if (!e.fatal) return
       if (e.type === Hls.ErrorTypes.MEDIA_ERROR && tentativas++ < 2) hls.recoverMediaError()
-      else { hls.destroy(); hls = null; falhou(c.nome) }
+      else { hls.destroy(); hls = null; falhou(c) }
     })
     hls.loadSource(c.url)
     hls.attachMedia(video)
@@ -143,7 +152,7 @@ function preencher() {
   $('categoria').replaceChildren(opcao('', 'Todas as categorias'), ...cats.map(x => opcao(x, x)))
 }
 
-for (const id of ['busca', 'pais', 'categoria', 'soFav', 'comHttp']) {
+for (const id of ['busca', 'pais', 'categoria', 'soFav', 'comHttp', 'comFalha']) {
   $(id).addEventListener('input', () => { limite = PAGINA; desenhar(); $('lista').scrollTop = 0 })
 }
 
